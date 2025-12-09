@@ -1,0 +1,229 @@
+---
+title: "COP BES Capital Projects STAT409"
+output: html_notebook
+---
+Packages
+```{r}
+library(readxl)
+library(dplyr)
+library(lubridate)
+library(ggplot2)
+library(scales)
+library(tidyr)
+```
+
+Begin With Merged Data Set
+```{r}
+FYLU = read.csv("C:/Users/hunte/OneDrive/Documents/School/COP BES Project/cleaned_merges(1).csv")
+
+summary(FYLU)
+```
+
+Fix Dates
+```{r}
+
+FYLU$Overall.Project.Start = as.Date(FYLU$Overall.Project.Start, format = "%Y-%m-%d")
+
+FYLU$Design.Start = as.Date(FYLU$Design.Start, format = "%Y-%m-%d")
+
+FYLU$Construction.Start = as.Date(FYLU$Construction.Start, format = "%Y-%m-%d")
+
+FYLU$Overall.Project.Finish = as.Date(FYLU$Overall.Project.Finish, format = "%Y-%m-%d")
+
+FYLU$Posting.Date = as.Date(FYLU$Posting.Date, format = "%Y-%m-%d")
+
+FYLU$Startup.Closeout.Start = as.Date(FYLU$Startup.Closeout.Start, format = "%Y-%m-%d")
+```
+Make Factors
+```{r}
+FYLU$Program.Group = as.factor(FYLU$Program.Group)
+FYLU$Main.Portfolio = as.factor(FYLU$Main.Portfolio)
+```
+
+
+```{r}
+FYLU$Primary.Facility.Type = as.factor(FYLU$Primary.Facility.Type)
+FYLU$Project.Type = as.factor(FYLU$Project.Type)
+FYLU$TOW = as.factor(FYLU$TOW)
+```
+
+
+
+<!-- Subset Stand Alone/Secondary and Design/Construction -->
+<!-- ```{r} -->
+
+<!-- stand_alone = FYLU[FYLU$project_type == "Stand Alone",] -->
+<!-- secondary = FYLU[FYLU$project_type == "Secondary",] -->
+
+<!-- sa_design = stand_alone[ -->
+<!--   stand_alone$Posting.Date >= stand_alone$overall_project_start & -->
+<!--   stand_alone$Posting.Date <= stand_alone$construction_start, ] -->
+
+<!-- sa_const = stand_alone[ -->
+<!--   stand_alone$Posting.Date >= stand_alone$construction_start & -->
+<!--   stand_alone$Posting.Date <= stand_alone$overall_project_finish, ] -->
+
+<!-- ``` -->
+
+<!-- ```{r} -->
+<!-- sa_design$Phase_Duration = as.numeric(sa_design$construction_start - sa_design$overall_project_start) -->
+
+<!-- sa_design$Days_Since_Start = as.numeric(sa_design$Posting.Date - sa_design$overall_project_start) -->
+
+<!-- sa_design$Percent_Complete = round(100 * sa_design$Days_Since_Start / sa_design$Phase_Duration) -->
+
+<!-- ``` -->
+
+<!-- ```{r} -->
+<!-- FYLU$main_portfolio = as.factor(FYLU$main_portfolio) -->
+<!-- summary(FYLU$main_portfolio) -->
+<!-- ``` -->
+
+# ```{r}
+# FYLU$primary_facility_type = as.factor(FYLU$primary_facility_type)
+# summary(FYLU$primary_facility_type)
+# ```
+
+
+```{r}
+library(stringr)
+FYLU$Cost.Element = str_remove(FYLU$Cost.Element, "S")
+FYLU$Cost.Element = as.numeric(FYLU$Cost.Element)
+```
+
+```{r}
+FYLU$Expenditure.Type = case_when(
+  FYLU$Cost.Element %in% c(511100:514700) ~ "L&B",
+  FYLU$Cost.Element %in% c(521000:529090) ~ "D&E",
+  FYLU$Cost.Element %in% c(529100:610520) ~ "C&M",
+  FYLU$Cost.Element %in% c(629010:652237) ~ "BESS",
+  FYLU$Cost.Element %in% c(652301:652677) ~ "SSC",
+  .default = "ODC"
+)
+```
+
+```{r}
+total_expend = sum(FYLU$Amount, na.rm = TRUE)
+
+facility_types = unique(FYLU$Primary.Facility.Type)
+
+for (facility in facility_types) {
+  
+  FYfacility = FYLU %>% filter(Primary.Facility.Type == facility)
+  
+   total_facility_expenditure = sum(FYfacility$Amount)
+  
+  pcnt = FYfacility %>%
+    group_by(Expenditure.Type) %>%
+    summarise( PrimaryFacilityType = facility, Total = sum(Amount), .groups = 'drop') %>%
+    mutate(Percent = round(100 * Total / total_facility_expenditure, digits = 2 ))
+  
+  print(pcnt)
+}
+
+```
+
+```{r}
+total_expend = sum(FYLU$Amount, na.rm = TRUE)
+
+main_port = unique(FYLU$Main.Portfolio)
+
+for (port in main_port) {
+  FYport = FYLU %>% filter(Main.Portfolio == port)
+  
+   total_port_expenditure = sum(FYport$Amount)
+  
+  pcnt = FYport %>%
+    group_by(Expenditure.Type) %>%
+    summarise( MainPortfolio = port, Total = sum(Amount), .groups = 'drop') %>%
+    mutate(Percent = round(100 * Total / total_port_expenditure, digits = 2 ))
+  
+  print(pcnt)
+}
+```
+
+Counts for Rare Cost Element Codes
+```{r}
+cec = unique(FYLU$Cost.Element)
+rare_cecs = c()
+for (i in cec){
+  count = nrow(FYLU[FYLU$Cost.Element == i,])
+  if (count < 20){
+    rare_cecs = c(rare_cecs,i)
+    print(i)
+    print(count)
+  }
+}
+```
+
+Create Anomalous Cost Element Code Sheet
+```{r}
+# library(writexl)
+# df = FYLU[FYLU$Cost.Element == 629010,]
+# 
+# write_xlsx(df,"anomalous_costelement_BES.xlsx")
+```
+
+Define Large vs. Small Projects
+```{r}
+projects = unique(FYLU$Project.Number)
+large_proj = c()
+small_proj = c()
+for (project in projects) {
+  FYLUsub = FYLU[FYLU$Project.Number == project,]
+  project_exp = sum(FYLUsub$Amount, na.rm = TRUE)
+  if (project_exp <= 1000000){
+    small_proj = c(small_proj, project)
+  }
+  else large_proj = c(large_proj, project)
+}
+```
+
+```{r}
+#Expenditure by Small vs. Large Projects
+
+  #Small Projects
+  FYsmall = FYLU[FYLU$Project.Number %in% small_proj,]
+  
+  total_exp_small = sum(FYsmall$Amount)
+  
+  pcnt = FYsmall %>%
+    group_by(Expenditure.Type) %>%
+    summarise(Total = sum(Amount), .groups = 'drop') %>%
+    mutate(Percent = round(100 * Total / total_exp_small, digits = 2 ))
+  print(pcnt)
+  
+    #Large Projects
+    FYlarge = FYLU[FYLU$Project.Number %in% large_proj,]
+  
+  total_exp_large = sum(FYlarge$Amount)
+  
+  pcnt = FYlarge %>%
+    group_by(Expenditure.Type) %>%
+    summarise(Total = sum(Amount), .groups = 'drop') %>%
+    mutate(Percent = round(100 * Total / total_exp_large, digits = 2 ))
+  print(pcnt)
+  
+```
+
+
+
+```{r}
+main_port = unique(FYLU$Main.Portfolio)
+facilities = unique(FYLU$Primary.Facility.Type)
+
+for (port in main_port) {
+  FYport = FYLU %>% filter(Main.Portfolio == port)
+  for (facility in facilities){
+    FYport_fac = FYport[FYport$Primary.Facility.Type == facility,]
+   total_expenditure = sum(FYport_fac$Amount)
+  
+  pcnt = FYport_fac %>%
+    group_by(Expenditure.Type) %>%
+    summarise( MainPortfolio = port, PFT = facility, Total = sum(Amount), .groups = 'drop') %>%
+    mutate(Percent = round(100 * Total / total_expenditure, digits = 2 ))
+  
+  print(pcnt)
+  }}
+```
+

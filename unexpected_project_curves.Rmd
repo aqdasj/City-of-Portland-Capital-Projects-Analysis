@@ -1,0 +1,138 @@
+---
+title: "Projects for review"
+subtitle: "Have big leaps (at least 30% of phase expenditure in a decile), percentage of phase expenditure is negtative or >105%, or $0 total amounts"
+date: "???"
+output: pdf_document
+
+header-includes:
+- \usepackage{fancyhdr}
+- \pagestyle{fancy}
+- \fancyfoot[C]{\thepage}
+---
+
+
+```{r, include=FALSE}
+library(tidyverse)
+source("./analysis_functions.R")
+df <- load_data() |> select(-amount)
+dfd <- get_design_df(df)
+dfc <- get_constr_df(df)
+```
+
+# Design Phase
+
+```{r, include=FALSE}
+phase_start_date <- "overall_project_start"
+phase_end_date <- "construction_start"
+dfd <- get_cumulative(dfd)
+dfd <- get_features(dfd, phase_start_date, phase_end_date)
+dfd_decs <- get_nearest_deciles(dfd)
+dfd_delt <- get_deltas(dfd_decs)
+```
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, fig.height=2.875}
+# used to write plots and csv on May 19
+# get list of projects meeting criteria in subtitle
+proj_to_check <- c(
+  dfd_delt |>
+    pivot_longer(cols = starts_with("delta")) |>
+    filter(value >= 30) |>
+    select("project_number") |>
+    unique() |>
+    pull(),
+  dfd_decs |>
+    filter((amount_c_cumsum < 0) | (amount_c_total <= 0)) |>
+    select("project_number") |>
+    unique() |>
+    pull(),
+  dfd_decs |>
+    filter((pct_exp < 0) | (pct_exp > 105)) |>
+    select("project_number") |>
+    unique() |>
+    pull()
+) |>
+  unique() |>
+  sort()
+# write csv with data of interest
+dfd_decs |>
+  mutate(total_amount = round(amount_c_total / 100, 0)) |>
+  select(project_number, total_amount, duration_phase) |>
+  unique() |>
+  right_join(
+    dfd_delt |>
+      filter(project_number %in% proj_to_check) |>
+      select(-starts_with("delta"), -d0),
+    join_by(project_number)
+  ) |>
+  mutate(across(17:26, \(z) round(z, 1)), ) |>
+  write_excel_csv("design_projects.csv")
+
+# print plots 
+for (
+  proj in proj_to_check
+) {
+  df_temp <- dfd |> filter(project_number == proj)
+  df_decs_temp <- dfd_decs |> filter(project_number == proj)
+  print(write_plot(df_temp, df_decs_temp, "", "Design Phase", ""))
+}
+```
+
+# Construction Phase
+
+```{r, include=FALSE}
+phase_start_date <- "construction_start"
+phase_end_date <- "startup_closeout_start"
+dfc <- get_cumulative(dfc)
+dfc <- get_features(dfc, phase_start_date, phase_end_date)
+dfc_decs <- get_nearest_deciles(dfc)
+dfc_delt <- get_deltas(dfc_decs)
+dfc_decs
+```
+
+```{r, echo=FALSE, message=FALSE, warning=FALSE, fig.height=2.875}
+# used to write plots for May 19 email
+# get list of projects meeting criteria in subtitle
+proj_to_check <- c(
+  dfc_delt |>
+    pivot_longer(cols = starts_with("delta")) |>
+    filter(value >= 30) |>
+    select("project_number") |>
+    unique() |>
+    pull(),
+  dfc_decs |>
+    filter((amount_c_cumsum < 0) | (amount_c_total <= 0)) |>
+    select("project_number") |>
+    unique() |>
+    pull(),
+  dfc_decs |> filter((pct_exp < 0) | (pct_exp > 105)) |>
+    select("project_number") |>
+    unique() |>
+    pull()
+) |>
+  unique() |>
+  sort()
+
+# write csv with data of interest
+dfc_decs |>
+  mutate(total_amount = round(amount_c_total / 100, 0)) |>
+  select(project_number, total_amount, duration_phase) |>
+  unique() |>
+  right_join(
+    dfc_delt |>
+      filter(project_number %in% proj_to_check) |>
+      select(-starts_with("delta"), -d0),
+    join_by(project_number)
+  ) |>
+  mutate(across(17:26, \(z) round(z, 1)), ) |>
+  write_excel_csv("construction_projects.csv", )
+# print plots 
+for (
+  proj in proj_to_check |>
+    unique() |>
+    sort()
+) {
+  df_temp <- dfc |> filter(project_number == proj)
+  df_decs_temp <- dfc_decs |> filter(project_number == proj)
+  print(write_plot(df_temp, df_decs_temp, "", "Construction Phase", ""))
+}
+```

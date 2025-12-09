@@ -1,0 +1,144 @@
+---
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+# Rmd to create decision tree shown in final report.
+knitr::opts_chunk$set(echo = TRUE)
+library(tidyverse)
+library(pander)
+library(rpart)
+library(rpart.plot)
+theme_set(theme_bw())
+options(ggplot2.continuous.colour = "viridis")
+options(ggplot2.continuous.fill = "viridis")
+options(ggplot2.discrete.colour = scale_colour_viridis_d)
+options(ggplot2.discrete.fill = scale_colour_viridis_d)
+source("./analysis_functions.R")
+df <- load_data() |> select(-amount)
+dfc <- get_constr_df(df) |> select(-fiscal_year)
+phase_start_date <- "construction_start"
+phase_end_date <- "startup_closeout_start"
+dfc <- get_cumulative(dfc)
+dfc <- get_features(dfc, phase_start_date, phase_end_date)
+dfc_dec <- get_nearest_deciles(dfc)
+dfc_delt <- get_deltas(dfc_dec)
+dfc_st <- get_spend_type_df(dfc_delt, dfc)
+dfc_dec_st <- get_spend_type_df(dfc_delt, dfc_dec)
+```
+
+# Spending Type
+
+```{r, fig.width=7, fig.height=10, echo=FALSE}
+# plot projects in each spending type
+plots <- map(
+  dfc_st$spend_type |> levels(),
+  ~ write_plot(
+    dfc_st |> filter(spend_type == .x),
+    dfc_dec_st |> filter(spend_type == .x),
+    "",
+    "Construction Phase",
+    paste("Spend Type:", .x)
+  )
+)
+
+plot_a_list(plots, 3, 1)
+```
+
+# Predicting Spending Type with Decision Tree
+
+```{r}
+# getting dataframe for decision tree
+dfc_dt <- dfc_dec_st |>
+  select(
+    -days_pd_phase_start, -decile, -posting_date,
+    -amount_c_cumsum, -pct_duration, -pct_exp, -amount_c
+  ) |>
+  distinct()
+
+dfc_dt <- dfc_dt |>
+  mutate(
+    # using weights of 1
+    wt = case_when(
+      spend_type == "Early" ~ 1, # 3,
+      spend_type == "Late" ~ 1, # 1.5,
+      spend_type == "Consistent" ~ 1
+    ),
+    # convert total amount to USD
+    total_expenditure = amount_c_total / 100
+  )
+
+# check counts of spend type are as expected
+dfc_dt|> group_by(spend_type)|> summarise(n())|> pander()
+```
+
+```{r, fig.width = 10, fig.height=7}
+# fit decision tree
+decision_tree <- rpart(
+  weights = dfc_dt$wt,
+  spend_type ~
+    duration_phase +
+    total_expenditure +
+    primary_facility_type +
+    program_group +
+    project_type +
+    main_portfolio +
+    construction_start_source +
+    overall_project_start_source +
+    startup_closeout_start_source +
+    start_month,
+  data = dfc_dt,
+  method = "class",
+  control = list(maxdepth = 3),
+  parms = list(split = "gini")
+)
+print(decision_tree)
+# print plot used in final report
+rpart.plot(
+  decision_tree,
+  main = paste0(
+    "Figure Q1.2: Decision Tree for Construction Phase Spending Type",
+    "(illustrative only)"
+  )
+)
+
+summary(decision_tree)
+decision_tree$variable.importance |>
+  pander()
+```
+
+
+```{r, fig.width = 10, fig.height=7}
+# looking at startup_closeout_start_source and spend_type based on results
+dfc_dt |>
+  group_by(startup_closeout_start_source, spend_type) |>
+  summarise(n_distinct(project_number))|> 
+  pander()
+
+# confusion matrix in final report
+cbind(dfc_dt, dt_pred = predict(decision_tree, dfc_dt, type = "class")) |>
+  group_by(spend_type, dt_pred) |>
+  count() |>
+  pivot_wider(id_cols = spend_type, names_from = dt_pred, values_from = n) |>
+  pander()
+```
+
+```{r}
+# looking at the first split to the left mentioned in final report
+dfc_dt |>
+  filter(total_expenditure >= 816832) |>
+  group_by(spend_type) |>
+  summarise(count=n(), percent=n() / 74) |>
+  pander()
+
+# looking at the right most split mentioned in final report
+dfc_dt |>
+  filter(
+    (total_expenditure < 816832) &
+      (duration_phase < 439) &
+      (startup_closeout_start_source == "payment")
+  ) |>
+  group_by(spend_type) |>
+  summarise(count=n(),percent=n() / 54)|> 
+  pander()
+```

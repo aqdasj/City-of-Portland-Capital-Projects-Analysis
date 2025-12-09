@@ -1,0 +1,438 @@
+---
+title: "Analysis section for phase duration final"
+output: html_notebook
+---
+
+This code bellow calculates how long projects take in each phase and how much they cost, then summarizes the results by project type, size, and phase.
+```{r}
+library(dplyr)
+
+valid_design_projects <- Final_cleaned_project_construction %>%
+  filter(in_design_phase) %>%
+  pull(`Project Number`) 
+
+valid_constr_projects <- Final_cleaned_project_construction %>%
+  filter(in_constr_phase) %>%
+  pull(`Project Number`) 
+
+valid_overall_projects <- Final_cleaned_project_construction %>%
+  filter(in_overall_phase) %>%
+  pull(`Project Number`) 
+
+project_durations <- Final_cleaned_project_construction %>%
+  group_by(`Project Number`) %>%
+  summarise(
+    `Main Portfolio`         = first(`Main Portfolio`),
+    `Primary Facility Type`  = first(`Primary Facility Type`),
+    Design_Start             = min(overall_start, na.rm = TRUE),
+    Construction_Start       = min(constr_start, na.rm = TRUE),
+    Closeout_Start           = min(closeout_start, na.rm = TRUE),
+
+    Design_Expenditure       = sum(Amount[in_design_phase], na.rm = TRUE),
+    Construction_Expenditure = sum(Amount[in_constr_phase], na.rm = TRUE),
+    Overall_Expenditure      = sum(Amount[in_design_phase | in_constr_phase], na.rm = TRUE),
+
+    Design_Duration          = as.numeric(difftime(Construction_Start, Design_Start, units = "days")),
+    Construction_Duration    = as.numeric(difftime(Closeout_Start, Construction_Start, units = "days")),
+    Overall_Duration         = as.numeric(difftime(Closeout_Start, Design_Start, units = "days")),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    Design_Duration       = ifelse(`Project Number` %in% valid_design_projects,    Design_Duration,       NA),
+    Construction_Duration = ifelse(`Project Number` %in% valid_constr_projects,   Construction_Duration, NA),
+    Overall_Duration      = ifelse(`Project Number` %in% valid_overall_projects,  Overall_Duration,      NA)
+  ) %>%
+  mutate(
+    Design_Duration       = ifelse(!is.na(Overall_Duration) & Design_Duration       > Overall_Duration, NA, Design_Duration),
+    Construction_Duration = ifelse(!is.na(Overall_Duration) & Construction_Duration > Overall_Duration, NA, Construction_Duration),
+    Duration_Flag         = ifelse(!is.na(Design_Duration) & !is.na(Overall_Duration) & Design_Duration > Overall_Duration, TRUE, FALSE)
+  )
+
+long_durations <- project_durations %>%
+  pivot_longer(
+    cols      = c(Design_Duration, Construction_Duration, Overall_Duration),
+    names_to  = "Phase",
+    values_to = "Duration_Days"
+  ) %>%
+  mutate(
+    Phase             = gsub("_Duration", "", Phase),
+    Phase_Expenditure = case_when(
+      Phase == "Design"       ~ Design_Expenditure,
+      Phase == "Construction" ~ Construction_Expenditure,
+      Phase == "Overall"      ~ Overall_Expenditure
+    ),
+    Project_Size = case_when(
+      Phase == "Design" & Phase_Expenditure       >= 250000                ~ "Large",
+      Phase == "Design" & Phase_Expenditure       <  250000                ~ "Small",
+      Phase %in% c("Construction","Overall") & Phase_Expenditure >= 1000000 ~ "Large",
+      Phase %in% c("Construction","Overall") & Phase_Expenditure <  1000000 ~ "Small",
+      TRUE ~ NA_character_
+    )
+  )
+
+duration_summary <- long_durations %>%
+  group_by(`Main Portfolio`, Project_Size, `Primary Facility Type`, Phase) %>%
+  summarise(
+    Project_Count   = n_distinct(`Project Number`),
+    Low_20_Days     = round(quantile(Duration_Days, 0.20, na.rm = TRUE)),
+    Median_50_Days  = round(median(Duration_Days,   na.rm = TRUE)),
+    High_80_Days    = round(quantile(Duration_Days, 0.80, na.rm = TRUE)),
+    .groups = "drop"
+  ) %>%
+  filter(Project_Count >= 6) %>%
+  mutate(
+    Low_20_Months    = round(Low_20_Days    / 30.44, 1),
+    Median_50_Months = round(Median_50_Days / 30.44, 1),
+    High_80_Months   = round(High_80_Days   / 30.44, 1),
+    Low_Label        = paste0(Low_20_Days,    " days / ", Low_20_Months,    " months"),
+    Median_Label     = paste0(Median_50_Days, " days / ", Median_50_Months, " months"),
+    High_Label       = paste0(High_80_Days,   " days / ", High_80_Months,   " months")
+  ) %>%
+  select(
+    `Main Portfolio`, Project_Size, `Primary Facility Type`,
+    Phase, Project_Count,
+    Low_20_Days, Median_50_Days, High_80_Days,
+    Low_Label,   Median_Label,   High_Label
+  ) %>%
+  arrange(`Main Portfolio`, Phase, desc(Project_Count))
+
+
+```
+
+
+this summarizes project durations by portfolio, facility type, and project size, showing how long projects typically take in each phase.
+```{r}
+library(dplyr)
+
+main_portfolio_summary <- long_durations %>%
+  filter(!is.na(Duration_Days)) %>%         
+  group_by(`Main Portfolio`, Phase) %>%
+  summarise(
+    Project_Count = n_distinct(`Project Number`),
+    P20_Days       = round(quantile(Duration_Days, 0.20, na.rm = TRUE)),
+    Median_Days    = round(median(Duration_Days,   na.rm = TRUE)),
+    P80_Days       = round(quantile(Duration_Days, 0.80, na.rm = TRUE)),
+    .groups = "drop"
+  ) %>%
+  print()
+
+facility_summary <- long_durations %>%
+  filter(!is.na(Duration_Days)) %>%
+  group_by(`Primary Facility Type`, Phase) %>%
+  summarise(
+    Project_Count = n_distinct(`Project Number`),
+    P20_Days       = round(quantile(Duration_Days, 0.20, na.rm = TRUE)),
+    Median_Days    = round(median(Duration_Days,   na.rm = TRUE)),
+    P80_Days       = round(quantile(Duration_Days, 0.80, na.rm = TRUE)),
+    .groups = "drop"
+  ) %>%
+  print()
+size_summary <- long_durations %>%
+  filter(!is.na(Duration_Days)) %>%
+  group_by(Project_Size, Phase) %>%
+  summarise(
+    Project_Count = n_distinct(`Project Number`),
+    P20_Days       = round(quantile(Duration_Days, 0.20, na.rm = TRUE)),
+    Median_Days    = round(median(Duration_Days,   na.rm = TRUE)),
+    P80_Days       = round(quantile(Duration_Days, 0.80, na.rm = TRUE)),
+    .groups = "drop"
+  ) %>%
+  print()
+
+```
+
+This  creates formatted summary tables showing project durations by portfolio, facility type, and size, including median and percentile values using the gt package.
+```{r}
+
+library(dplyr)
+library(gt)
+
+
+main_portfolio_gt <- main_portfolio_summary %>%
+  gt(groupname_col = "Main Portfolio") %>%
+  tab_header(
+    title    = md("**Median Duration by Main Portfolio & Phase**"),
+    subtitle = md("Median, 20th & 80th Percentiles (Days / Months)")
+  ) %>%
+  cols_label(
+    `Main Portfolio` = "Portfolio",
+    Phase            = "Phase",
+    Project_Count    = "Count",
+    P20_Days         = "20th %ile",
+    Median_Days      = "Median",
+    P80_Days         = "80th %ile"
+  ) %>%
+  fmt_markdown(columns = everything())
+
+
+facility_gt <- facility_summary %>%
+  gt(groupname_col = "Primary Facility Type") %>%
+  tab_header(
+    title    = md("**Median Duration by Facility Type & Phase**"),
+    subtitle = md("Median, 20th & 80th Percentiles (Days / Months)")
+  ) %>%
+  cols_label(
+    `Primary Facility Type` = "Facility",
+    Phase                   = "Phase",
+    Project_Count           = "Count",
+    P20_Days                = "20th %ile",
+    Median_Days             = "Median",
+    P80_Days                = "80th %ile"
+  ) %>%
+  fmt_markdown(columns = everything())
+
+size_gt <- size_summary %>%
+  gt(groupname_col = "Project_Size") %>%
+  tab_header(
+    title    = md("**Median Duration by Project Size & Phase**"),
+    subtitle = md("Median, 20th & 80th Percentiles (Days / Months)")
+  ) %>%
+  cols_label(
+    Project_Size = "Size",
+    Phase        = "Phase",
+    Project_Count = "Count",
+    P20_Days      = "20th %ile",
+    Median_Days   = "Median",
+    P80_Days      = "80th %ile"
+  ) %>%
+  fmt_markdown(columns = everything())
+
+main_portfolio_gt
+facility_gt
+size_gt
+
+```
+
+This script saves the formatted summary tables as HTML files for easy viewing and sharing.
+```{r}
+gtsave(main_portfolio_gt, "main_portfolio_table.html")
+gtsave(facility_gt,       "facility_table.html")
+gtsave(size_gt,           "size_table.html")
+
+```
+
+this shows  projects with design durations above the 80th percentile by facility type and creates a formatted table to highlight these outliers.
+```{r}
+library(dplyr)
+library(gt)
+design_outliers <- project_durations %>%
+  select(
+    `Primary Facility Type`,
+    `Project Number`,
+    Design_Start,
+    Construction_Start,
+    Design_Duration
+  ) %>%
+  filter(!is.na(Design_Duration)) %>%
+  group_by(`Primary Facility Type`) %>%
+  mutate(thresh_80 = quantile(Design_Duration, 0.80, na.rm = TRUE)) %>%
+  ungroup() %>%
+  filter(Design_Duration > thresh_80) %>%
+  mutate(
+    `Design Duration (Days)`  = Design_Duration,
+    `Design Duration (Years)` = round(Design_Duration / 365, 1)
+  ) %>%
+  select(
+    `Primary Facility Type`,
+    `Project Number`,
+    Design_Start,
+    Construction_Start,
+    `Design Duration (Days)`,
+    `Design Duration (Years)`
+  ) %>%
+  arrange(`Primary Facility Type`, desc(`Design Duration (Days)`))
+
+design_outlier_gt <- design_outliers %>%
+  gt() %>%
+  tab_header(
+    title = md("**Projects with Unusually Long Design Durations**"),
+    subtitle = md("Design duration over the 80th percentile (Days and Years)")
+  ) %>%
+  cols_label(
+    `Primary Facility Type`   = "Facility Type",
+    `Project Number`          = "Project ID",
+    Design_Start              = "Design Start",
+    Construction_Start        = "Construction Start",
+    `Design Duration (Days)`  = "Design Duration (Days)",
+    `Design Duration (Years)` = "Design Duration (Years)"
+  )
+design_outlier_gt
+
+```
+
+```{r}
+gtsave(design_outlier_gt, "design_outliers_table.html")
+```
+
+
+This creates bar plots to visualize median project durations by phase, grouped by main portfolio, project size, and facility type, with project counts labeled in the axis for context.
+```{r}
+phase_counts <- long_durations %>%
+  filter(!is.na(Duration_Days)) %>%       
+  group_by(Phase) %>%
+  summarise(Project_Count = n_distinct(`Project Number`), .groups="drop")
+
+phase_labels <- setNames(
+  paste0(phase_counts$Phase, " (n=", phase_counts$Project_Count, ")"),
+  phase_counts$Phase
+)
+
+plot_mp <- ggplot(duration_summary,
+                  aes(x    = Phase,
+                      y    = Median_50_Days,
+                      fill = `Main Portfolio`)) +
+  geom_col(position = position_dodge(width = 0.7)) +
+  scale_x_discrete(labels = phase_labels) +              
+  labs(
+    title = "Median Duration by Main Portfolio & Phase",
+    x     = "Phase",
+    y     = "Median Duration (Days)",
+    fill  = "Main Portfolio"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+
+# 2.2) Median Duration by Project Size & Phase
+plot_ps <- ggplot(duration_summary,
+                  aes(x    = Phase,
+                      y    = Median_50_Days,
+                      fill = Project_Size)) +
+  geom_col(position = position_dodge(width = 0.7)) +
+  scale_x_discrete(labels = phase_labels) +               
+  labs(
+    title = "Median Duration by Project Size & Phase",
+    x     = "Phase",
+    y     = "Median Duration (Days)",
+    fill  = "Project Size"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+
+ggplot(duration_summary, aes(
+       x    = Median_50_Days,
+       y    = fct_reorder(`Primary Facility Type`, Median_50_Days, .fun = median, .desc = TRUE),
+       fill = Phase
+     )) +
+  geom_col(position = position_dodge(width = 0.8)) +
+  scale_fill_discrete(labels = phase_labels) +
+  labs(
+    title = "Median Project Duration by Facility and Phase",
+    x     = "Median Duration (days)",
+    y     = "Facility Type",
+    fill  = "Phase"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+
+
+print(plot_mp)
+print(plot_ps)
+```
+This also creates boxplots of project durations by phase for each facility type, including only combinations with at least 6 projects to ensure meaningful comparisons.
+```{r}
+library(dplyr)
+library(ggplot2)
+
+valid_fac_phase <- duration_summary %>%
+  select(`Primary Facility Type`, Phase)
+
+ld2 <- long_durations %>%
+  semi_join(valid_fac_phase,
+            by = c("Primary Facility Type", "Phase"))
+
+ggplot(ld2, aes(x = Phase, y = Duration_Days)) +
+  geom_boxplot() +
+  facet_wrap(~ `Primary Facility Type`, scales = "free_y") +
+  labs(
+    title = "Project Duration Distribution by Phase",
+    x     = "Phase",
+    y     = "Duration (days)"
+  ) +
+  theme_minimal()
+```
+This creates a scatter plot to explore the relationship between design and construction durations, with a linear trend line to show correlation.
+```{r}
+plot_data <- project_durations %>%
+  filter(!is.na(Design_Duration) & !is.na(Construction_Duration))
+
+ggplot(plot_data, aes(x = Design_Duration, y = Construction_Duration)) +
+  geom_point() +
+  geom_smooth(method = "lm", se = FALSE, color = "blue", linetype = "dashed") +
+  labs(title = "Construction Duration vs. Design Duration",
+       x = "Design Duration (days)",
+       y = "Construction Duration (days)") +
+  theme_minimal()
+
+
+```
+
+This give me a clean formatted summary table showing project durations (20th, 50th, and 80th percentiles) by portfolio, size, facility type, and phase using the gt package.
+```{r}
+library(gt)
+library(dplyr)
+
+gt_table <- duration_summary %>%
+  select(
+    `Main Portfolio`,
+    Project_Size,
+    `Primary Facility Type`,
+    Phase,
+    Project_Count,         
+    Low_Label,
+    Median_Label,
+    High_Label
+  ) %>%
+  rename(
+    `Main Portfolio` = `Main Portfolio`,
+    `Project Size`     = Project_Size,
+    `Facility Type`    = `Primary Facility Type`,
+    Phase              = Phase,
+    `Project Count`    = Project_Count, 
+    `Low (20th)`       = Low_Label,
+    `Median (50th)`    = Median_Label,
+    `High (80th)`      = High_Label
+  )
+
+final_gt <- gt_table %>%
+  gt() %>%
+  tab_header(
+    title    = "Project Duration Summary by Facility and Phase",
+    subtitle = "Median, 20th, and 80th Percentiles in Days / Months"
+  ) %>%
+  cols_label(
+    `Main Portfolio` = "Main Portfolio",
+    `Project Size`   = "Project Size",
+    `Facility Type`  = "Facility Type",
+    Phase            = "Phase",
+    `Project Count`  = "Project Count",  
+    `Low (20th)`     = "Low (20th)",
+    `Median (50th)`  = "Median (50th)",
+    `High (80th)`    = "High (80th)"
+  ) %>%
+  tab_options(
+    table.font.size         = px(11),
+    data_row.padding        = px(3),
+    heading.title.font.size = 16,
+    heading.subtitle.font.size = 12,
+    column_labels.font.weight  = "bold"
+  )
+
+final_gt
+
+```
+
+```{r}
+my_gt_table <- gt_table %>%
+  gt() %>%
+  tab_header(
+    title = "Project Duration Summary by Main Portfolio, Project Size, Primary Facility Type, and Phase",
+    subtitle = "Median, 20th, and 80th Percentiles in Days / Months"
+  )
+
+```
+
+```{r}
+gtsave(my_gt_table, "duration_summary_table_23.html")
+
+```
+
